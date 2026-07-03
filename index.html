@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3Dボクセルゲーム（無限生成・マルチ・個別セーブ対応版）</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; font-family: 'Courier New', sans-serif; user-select: none; -webkit-user-select: none; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+
+        /* 🌐 最初のロード画面（ステージ選択） */
+        #loading-screen {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: linear-gradient(rgba(16, 16, 24, 0.85), rgba(16, 16, 24, 0.95)), url('https://threejs.org/examples/textures/cube/skybox/px.jpg');
+            background-size: cover; z-index: 500; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; color: white; text-align: center;
+        }
+        #loading-screen h1 { font-size: 28px; margin-bottom: 5px; text-shadow: 3px 3px #000; color: #55ff55; }
+        #loading-screen p { font-size: 14px; margin-bottom: 25px; color: #ccc; }
+
+        .menu-section { background: rgba(255,255,255,0.05); padding: 20px; border-radius: 8px; border: 2px solid #444; width: 280px; margin-bottom: 15px; }
+        .menu-title { font-size: 14px; font-weight: bold; margin-bottom: 10px; color: #ffaa00; }
+
+        .room-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+        .room-btn {
+            background: #333; color: white; border: 2px solid #555; padding: 10px 0;
+            font-size: 16px; font-weight: bold; cursor: pointer; border-radius: 4px;
+            box-shadow: inset -2px -2px #111, inset 2px 2px #666;
+        }
+        .room-btn:active { box-shadow: inset 2px 2px #111, inset -2px -2px #666; background: #222; }
+
+        /* 🎯 画面中央の照準 */
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 20px; height: 20px;
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 20;
+        }
+        #crosshair::before, #crosshair::after { content: ''; position: absolute; background: white; mix-blend-mode: difference; }
+        #crosshair::before { top: 9px; left: 0; width: 20px; height: 2px; }
+        #crosshair::after { top: 0; left: 9px; width: 2px; height: 20px; }
+
+        /* 📱 アクションボタン */
+        .action-btn {
+            position: absolute; width: 70px; height: 70px;
+            background: rgba(0, 0, 0, 0.5); color: white; border: 3px solid #555;
+            box-shadow: inset -4px -4px #222, inset 4px 4px #888; font-size: 14px; font-weight: bold; z-index: 10;
+            border-radius: 50%;
+        }
+        .action-btn:active { box-shadow: inset 4px 4px #222, inset -4px -4px #888; padding-top: 5px; }
+        #dig-btn { bottom: 160px; right: 20px; background: rgba(139, 69, 19, 0.6); }
+        #build-btn { bottom: 80px; right: 20px; background: rgba(34, 139, 34, 0.6); }
+
+        /* 🔄 初期位置リセットボタン */
+        #respawn-btn {
+            position: absolute; top: 85px; left: 10px; padding: 8px 15px;
+            background: rgba(200, 30, 30, 0.8); color: white; border: 2px solid #700;
+            font-size: 12px; font-weight: bold; border-radius: 4px; cursor: pointer; z-index: 100; display: none;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.5);
+        }
+        #respawn-btn:active { background: rgba(150, 20, 20, 0.9); }
+
+        /* 🎨 カラーパレット */
+        #palette-container {
+            position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+            width: 90vw; height: 60px; background: #333; border: 4px solid #555;
+            box-shadow: inset -4px -4px #111, inset 4px 4px #777;
+            display: flex; align-items: center; overflow-x: auto; padding: 0 5px; box-sizing: border-box; z-index: 10;
+        }
+        .color-swatch {
+            width: 42px; height: 42px; margin-right: 6px; flex-shrink: 0; border: 2px solid #222;
+            display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: bold; color: white; text-shadow: 1px 1px black;
+            cursor: pointer;
+        }
+        .color-swatch.selected { border: 3px solid #fff; transform: scale(1.05); }
+
+        /* 🕹️ ジョイスティック */
+        #joystick-base {
+            position: absolute; width: 100px; height: 100px; background: rgba(255, 255, 255, 0.15);
+            border: 3px solid rgba(255, 255, 255, 0.3); border-radius: 50%; display: none; transform: translate(-50%, -50%); pointer-events: none; z-index: 5;
+        }
+        #joystick-stick { position: absolute; width: 40px; height: 40px; background: rgba(255, 255, 255, 0.5); border-radius: 50%; top: 27px; left: 27px; }
+
+        /* ステータス badge */
+        #room-info-badge {
+            position: absolute; top: 10px; left: 10px; color: white; text-shadow: 2px 2px black; font-size: 12px;
+            background: rgba(0,0,0,0.6); padding: 5px 10px; border-radius: 4px; border: 1px solid #444; z-index: 100; display: none; line-height: 1.6;
+        }
+    </style>
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+
+    <div id="loading-screen">
+        <h1>BLOCK WORLD INFINITE</h1>
+        <p>〜 無限生成・マルチプレイ完全対応版 〜</p>
+
+        <div class="menu-section">
+            <div class="menu-title">入るステージ（部屋）を選ぶ</div>
+            <div class="room-grid">
+                <button class="room-btn" data-room="A">A</button>
+                <button class="room-btn" data-room="B">B</button>
+                <button class="room-btn" data-room="C">C</button>
+                <button class="room-btn" data-room="D">D</button>
+                <button class="room-btn" data-room="E">E</button>
+            </div>
+        </div>
+        <div id="loading-status" style="font-size: 12px; color: #aaa;">ステージを選択すると自動で開始／参加します</div>
+    </div>
+
+    <div id="room-info-badge">
+        ステージ: <span id="current-stage-text" style="color:#ff0; font-weight:bold;">-</span> | <span id="conn-status-text">オフライン</span><br>
+        チャンク座標: <span id="chunk-coord-text" style="color:#0f0;">X:0, Z:0</span> | 読込チャンク数: <span id="chunk-count-text">0</span>
+    </div>
+    <button id="respawn-btn">初期位置 (0,0) に戻る</button>
+    
+    <div id="crosshair"></div>
+
+    <button id="dig-btn" class="action-btn">掘る</button>
+    <button id="build-btn" class="action-btn">置く</button>
+
+    <div id="palette-container"></div>
+    <div id="joystick-base"><div id="joystick-stick"></div></div>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // ================= 1. 基本セットアップ =================
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 35, 75);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 2, 0);
+        camera.rotation.order = 'YXZ';
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
+        dirLight.position.set(20, 40, 20);
+        scene.add(dirLight);
+
+        const blocks = [];
+        const geo = new THREE.BoxGeometry(1, 1, 1);
+        const matGrass = new THREE.MeshLambertMaterial({ color: 0x557a2b });
+
+        function removeFromArray(arr, item) {
+            const i = arr.indexOf(item);
+            if (i > -1) arr.splice(i, 1);
+        }
+        function blockKey(x, y, z) {
+            return `${x.toFixed(2)}_${y.toFixed(2)}_${z.toFixed(2)}`;
+        }
+
+        // ================= 🧱🗺️ 無限生成チャンク管理システム =================
+        const CHUNK_SIZE = 4;
+        const RENDER_DISTANCE = 6;  
+        const loadedChunks = {};
+
+        let lastChunkX = NaN;
+        let lastChunkZ = NaN;
+
+        // ワールド状態のグローバル記録
+        let dugPositions = new Set();
+        let builtBlocks = {};
+        let currentRoomName = ""; // 現在選択中のサーバー（ステージ）名
+
+        // 💾 サーバー個別のセーブ＆ロード処理
+        function saveWorldToStorage() {
+            if (!isHost || !currentRoomName) return; // ホスト（部屋の作成主）のみが永続保存を担う
+            const saveData = {
+                dug: Array.from(dugPositions),
+                built: builtBlocks
+            };
+            localStorage.setItem('blockworld_save_' + currentRoomName, JSON.stringify(saveData));
+        }
+
+        function loadWorldFromStorage(roomName) {
+            dugPositions.clear();
+            builtBlocks = {};
+            const saved = localStorage.getItem('blockworld_save_' + roomName);
+            if (saved) {
+                try {
+                    const parsed = JSON.parse(saved);
+                    if (parsed.dug) parsed.dug.forEach(k => dugPositions.add(k));
+                    if (parsed.built) builtBlocks = parsed.built;
+                } catch(e) {
+                    console.error("セーブデータのロードに失敗しました", e);
+                }
+            }
+        }
+
+        function generateChunk(cx, cz) {
+            const chunkKey = `${cx},${cz}`;
+            if (loadedChunks[chunkKey]) return;
+
+            const chunkBlocks = [];
+            for (let x = 0; x < CHUNK_SIZE; x++) {
+                for (let z = 0; z < CHUNK_SIZE; z++) {
+                    const worldX = cx * CHUNK_SIZE + x;
+                    const worldZ = cz * CHUNK_SIZE + z;
+                    const key = blockKey(worldX, -1, worldZ);
+                    if (dugPositions.has(key)) continue;
+
+                    const mat = matGrass.clone();
+                    mat.transparent = true;
+                    mat.opacity = 0;
+
+                    const cube = new THREE.Mesh(geo, mat);
+                    cube.position.set(worldX, -1, worldZ);
+                    cube.userData.isTerrain = true;
+                    
+                    cube.userData.fadeState = {
+                        targetOpacity: 1.0,
+                        currentOpacity: 0.0,
+                        speed: 0.05
+                    };
+
+                    scene.add(cube);
+                    blocks.push(cube);
+                    chunkBlocks.push(cube);
+                }
+            }
+
+            for (const key in builtBlocks) {
+                const b = builtBlocks[key];
+                const bcx = Math.floor(b.pos.x / CHUNK_SIZE);
+                const bcz = Math.floor(b.pos.z / CHUNK_SIZE);
+                if (bcx === cx && bcz === cz) {
+                    const mesh = makeMeshFromData(b.color, b.pos, b.scale);
+                    
+                    if (mesh.material) {
+                        mesh.material = mesh.material.clone();
+                        mesh.material.transparent = true;
+                        mesh.material.opacity = 0;
+                        mesh.userData.fadeState = {
+                            targetOpacity: mesh.material.opacity === 0.5 ? 0.5 : 1.0,
+                            currentOpacity: 0.0,
+                            speed: 0.05
+                        };
+                    }
+                    
+                    scene.add(mesh);
+                    blocks.push(mesh);
+                    chunkBlocks.push(mesh);
+                }
+            }
+
+            loadedChunks[chunkKey] = chunkBlocks;
+        }
+
+        function fadeOutAndRemoveChunk(chunkKey) {
+            const chunkBlocks = loadedChunks[chunkKey];
+            if (!chunkBlocks) return;
+
+            let readyToRemoveCount = 0;
+            chunkBlocks.forEach(block => {
+                if (!block.userData.fadeState) {
+                    block.userData.fadeState = {
+                        targetOpacity: 0.0,
+                        currentOpacity: block.material ? block.material.opacity : 1.0,
+                        speed: 0.08
+                    };
+                } else {
+                    block.userData.fadeState.targetOpacity = 0.0;
+                    block.userData.fadeState.speed = 0.08;
+                }
+                if (!block.material || block.material.opacity <= 0.01) {
+                    readyToRemoveCount++;
+                }
+            });
+
+            if (readyToRemoveCount === chunkBlocks.length) {
+                chunkBlocks.forEach(block => {
+                    scene.remove(block);
+                    removeFromArray(blocks, block);
+                    if (block.material) block.material.dispose();
+                });
+                delete loadedChunks[chunkKey];
+            }
+        }
+
+        function updateFadeAnimations() {
+            blocks.forEach(block => {
+                if (block.userData.fadeState && block.material) {
+                    const state = block.userData.fadeState;
+                    if (state.currentOpacity !== state.targetOpacity) {
+                        if (state.currentOpacity < state.targetOpacity) {
+                            state.currentOpacity = Math.min(state.targetOpacity, state.currentOpacity + state.speed);
+                        } else {
+                            state.currentOpacity = Math.max(state.targetOpacity, state.currentOpacity - state.speed);
+                        }
+                        block.material.opacity = state.currentOpacity;
+                    }
+                }
+            });
+        }
+
+        function updateChunks(force = false) {
+            const currentChunkX = Math.floor(camera.position.x / CHUNK_SIZE);
+            const currentChunkZ = Math.floor(camera.position.z / CHUNK_SIZE);
+
+            if (!force && currentChunkX === lastChunkX && currentChunkZ === lastChunkZ) {
+                return;
+            }
+
+            lastChunkX = currentChunkX;
+            lastChunkZ = currentChunkZ;
+
+            document.getElementById('chunk-coord-text').innerText = `X:${currentChunkX}, Z:${currentChunkZ}`;
+
+            const visibleChunks = new Set();
+            for (let dx = -RENDER_DISTANCE; dx <= RENDER_DISTANCE; dx++) {
+                for (let dz = -RENDER_DISTANCE; dz <= RENDER_DISTANCE; dz++) {
+                    const cx = currentChunkX + dx;
+                    const cz = currentChunkZ + dz;
+                    visibleChunks.add(`${cx},${cz}`);
+                    generateChunk(cx, cz);
+                }
+            }
+
+            for (const key in loadedChunks) {
+                if (!visibleChunks.has(key)) {
+                    fadeOutAndRemoveChunk(key);
+                } else {
+                    loadedChunks[key].forEach(block => {
+                        if (block.userData.fadeState) {
+                            const originalMaxOpacity = (block.material && block.material.transparent && block.material.opacity < 0.6 && !block.userData.isTerrain) ? 0.5 : 1.0;
+                            block.userData.fadeState.targetOpacity = originalMaxOpacity;
+                        }
+                    });
+                }
+            }
+
+            document.getElementById('chunk-count-text').innerText = Object.keys(loadedChunks).length;
+        }
+
+        // 全チャンクを一瞬でクリアして再配置（リスポーン時用）
+        function clearAllLoadedChunks() {
+            for (const key in loadedChunks) {
+                loadedChunks[key].forEach(block => {
+                    scene.remove(block);
+                    if (block.material) block.material.dispose();
+                });
+                delete loadedChunks[key];
+            }
+            blocks.length = 0;
+            lastChunkX = NaN;
+            lastChunkZ = NaN;
+        }
+
+        // ================= 🎨 ブロックカラー／種類 定義 =================
+        const colors = [
+            0x557a2b, 0x8B4513, 0xA0522D, 0xCD853F, 0x707070, 0x808080, 0x909090, 0xA9A9A9,
+            0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xffa500, 0x800080,
+            0xffc0cb, 0x008000, 0x000080, 0x800000, 0xffffe0, 0xe6e6fa, 0xf5f5dc, 0x00fa9a,
+            0x40e0d0, 0xee82ee, 0x333333, 0xeeeeee, 0x111111, 0xffffff,
+            0xffd700, 0xc0c0c0, 0xcd7f32, 0xff1493, 0x7cfc00, 0x008080, 0x000033, 0x800000,
+            0x808000, 0xff7f50, 0x40e0d0, 0x9370db, 0x98ff98, 0xffdab9, 0xd2691e, 0x2f4f4f,
+            0xdc143c, 0x4b0082, 0xfa8072, 0xda70d6, 0xf0e68c, 0xdeb887, 0x6b4423, 0xadd8e6,
+            'door', 'roof', 'stair', 'bed', 'window', 'lamp', 'leaf', 'log'
+        ];
+        let selectedColorInfo = colors[0];
+        const swatchLabels = { door: '扉', roof: '屋', stair: '階', bed: 'ベ', window: '窓', lamp: '灯', leaf: '葉', log: '木' };
+
+        const palette = document.getElementById('palette-container');
+        colors.forEach((color, index) => {
+            const swatch = document.createElement('div');
+            swatch.className = 'color-swatch';
+            if (index === 0) swatch.classList.add('selected');
+            if (typeof color === 'number') {
+                swatch.style.backgroundColor = '#' + color.toString(16).padStart(6, '0');
+            } else {
+                swatch.style.backgroundColor = '#444';
+                swatch.innerText = swatchLabels[color] || '?';
+            }
+            swatch.addEventListener('pointerdown', (e) => {
+                e.stopPropagation();
+                document.querySelectorAll('.color-swatch').forEach(el => el.classList.remove('selected'));
+                swatch.classList.add('selected');
+                selectedColorInfo = color;
+            });
+            palette.appendChild(swatch);
+        });
+
+        function buildInfoFor(colorInfo) {
+            let mat, scale = { x: 1, y: 1, z: 1 }, yOffset = 0;
+            if (typeof colorInfo === 'number') {
+                mat = new THREE.MeshLambertMaterial({ color: colorInfo });
+            } else {
+                switch (colorInfo) {
+                    case 'door':   mat = new THREE.MeshLambertMaterial({ color: 0x8B4513 }); scale = { x: 0.9, y: 1.8, z: 0.1 }; yOffset = 0.4; break;
+                    case 'roof':   mat = new THREE.MeshLambertMaterial({ color: 0xA0522D }); scale = { x: 1, y: 0.5, z: 1 }; yOffset = -0.25; break;
+                    case 'stair':  mat = new THREE.MeshLambertMaterial({ color: 0x707070 }); scale = { x: 1, y: 0.7, z: 0.7 }; break;
+                    case 'bed':    mat = new THREE.MeshLambertMaterial({ color: 0xff2222 }); scale = { x: 0.9, y: 0.4, z: 1.8 }; yOffset = -0.3; break;
+                    case 'window': mat = new THREE.MeshLambertMaterial({ color: 0xADD8E6, transparent: true, opacity: 0.5 }); scale = { x: 1, y: 1, z: 0.15 }; break;
+                    case 'lamp':   mat = new THREE.MeshLambertMaterial({ color: 0xFFFF99, emissive: 0xFFFF66, emissiveIntensity: 0.7 }); scale = { x: 0.4, y: 0.4, z: 0.4 }; break;
+                    case 'leaf':   mat = new THREE.MeshLambertMaterial({ color: 0x2e8b57, transparent: true, opacity: 0.85 }); break;
+                    case 'log':    mat = new THREE.MeshLambertMaterial({ color: 0x6b4423 }); break;
+                    default:       mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+                }
+            }
+            return { mat, scale, yOffset };
+        }
+
+        function makeMeshFromData(colorInfo, pos, scale) {
+            const { mat } = buildInfoFor(colorInfo);
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.scale.set(scale.x, scale.y, scale.z);
+            mesh.position.set(pos.x, pos.y, pos.z);
+            mesh.userData.isTerrain = false;
+            return mesh;
+        }
+
+        // ================= 🕹️ 操作・移動の管理状態 =================
+        const playerMove = { forward: 0, vX: 0 };
+        const keyState = { w: false, a: false, s: false, d: false };
+        const moveSpeed = 0.09;
+
+        window.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'w' || e.key === 'ArrowUp') keyState.w = true;
+            if (key === 'a' || e.key === 'ArrowLeft') keyState.a = true;
+            if (key === 's' || e.key === 'ArrowDown') keyState.s = true;
+            if (key === 'd' || e.key === 'ArrowRight') keyState.d = true;
+        });
+        window.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'w' || e.key === 'ArrowUp') keyState.w = false;
+            if (key === 'a' || e.key === 'ArrowLeft') keyState.a = false;
+            if (key === 's' || e.key === 'ArrowDown') keyState.s = false;
+            if (key === 'd' || e.key === 'ArrowRight') keyState.d = false;
+        });
+
+        let isMouseDown = false; let prevMouseX = 0; let prevMouseY = 0;
+        window.addEventListener('mousedown', (e) => {
+            if (e.target.closest('#palette-container') || e.target.closest('.action-btn') || e.target.closest('#loading-screen') || e.target.closest('#respawn-btn')) return;
+            isMouseDown = true; prevMouseX = e.clientX; prevMouseY = e.clientY;
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (!isMouseDown) return;
+            const dx = e.clientX - prevMouseX; const dy = e.clientY - prevMouseY;
+            camera.rotation.y -= dx * 0.004; camera.rotation.x -= dy * 0.004;
+            camera.rotation.x = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, camera.rotation.x));
+            prevMouseX = e.clientX; prevMouseY = e.clientY;
+        });
+        window.addEventListener('mouseup', () => isMouseDown = false);
+
+        const joyBase = document.getElementById('joystick-base');
+        const joyStick = document.getElementById('joystick-stick');
+        const touchState = { leftId: null, rightId: null, leftStartX: 0, leftStartY: 0, rightLastX: 0, rightLastY: 0 };
+
+        window.addEventListener('touchstart', (e) => {
+            if (e.target.closest('#palette-container') || e.target.closest('.action-btn') || e.target.closest('#loading-screen') || e.target.closest('#respawn-btn')) return;
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                if (touch.clientX < window.innerWidth / 2 && touchState.leftId === null) {
+                    touchState.leftId = touch.identifier; touchState.leftStartX = touch.clientX; touchState.leftStartY = touch.clientY;
+                    joyBase.style.left = `${touch.clientX}px`; joyBase.style.top = `${touch.clientY}px`; joyBase.style.display = 'block';
+                } else if (touch.clientX >= window.innerWidth / 2 && touchState.rightId === null) {
+                    touchState.rightId = touch.identifier; touchState.rightLastX = touch.clientX; touchState.rightLastY = touch.clientY;
+                }
+            }
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                if (touch.identifier === touchState.leftId) {
+                    const dx = touch.clientX - touchState.leftStartX; const dy = touch.clientY - touchState.leftStartY;
+                    const dist = Math.sqrt(dx * dx + dy * dy); const maxR = 40;
+                    let sX = dx, sY = dy; if (dist > maxR) { sX = (dx / dist) * maxR; sY = (dy / dist) * maxR; }
+                    joyStick.style.transform = `translate(${sX}px, ${sY}px)`;
+                    playerMove.vX = (sX / maxR) * moveSpeed; playerMove.forward = -(sY / maxR) * moveSpeed;
+                }
+                if (touch.identifier === touchState.rightId) {
+                    const dx = touch.clientX - touchState.rightLastX; const dy = touch.clientY - touchState.rightLastY;
+                    camera.rotation.y -= dx * 0.004; camera.rotation.x -= dy * 0.004;
+                    camera.rotation.x = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, camera.rotation.x));
+                    touchState.rightLastX = touch.clientX; touchState.rightLastY = touch.clientY;
+                }
+            }
+        });
+
+        window.addEventListener('touchend', (e) => {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                if (touch.identifier === touchState.leftId) {
+                    touchState.leftId = null; joyBase.style.display = 'none'; playerMove.forward = 0; playerMove.vX = 0;
+                }
+                if (touch.identifier === touchState.rightId) { touchState.rightId = null; }
+            }
+        });
+
+        // 🎯 0,0に戻るボタンのイベント登録
+        document.getElementById('respawn-btn').addEventListener('click', () => {
+            camera.position.set(0, 2, 0); // 初期位置へリセット
+            clearAllLoadedChunks();        // 古い描写をクリア
+            updateChunks(true);           // 現在地(0,0)周辺を強制的に即時ロード
+        });
+
+        // ================= 🌐 マルチプレイ（PeerJS）=================
+        let peer = null;
+        let myId = null;
+        let isHost = false;
+        let hostConn = null;
+        const clientConns = {};
+        const remotePlayers = {};
+        let gameEntered = false;
+
+        document.querySelectorAll('.room-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const chosenRoom = e.target.getAttribute('data-room');
+                currentRoomName = chosenRoom;
+                startStageLoad(chosenRoom);
+            });
+        });
+
+        function startStageLoad(roomName) {
+            document.getElementById('loading-status').innerText = `ステージ「${roomName}」に接続中...`;
+            document.getElementById('current-stage-text').innerText = roomName;
+            attemptHost(roomName);
+        }
+
+        function attemptHost(roomName) {
+            peer = new Peer('blockworld-' + roomName);
+            peer.on('open', (id) => {
+                myId = id;
+                isHost = true;
+                document.getElementById('loading-status').innerText = 'ステージ主として部屋を建てました。データをロード中...';
+                
+                // 💾 ホストなので、ローカルストレージからこの部屋専用のデータをロード
+                loadWorldFromStorage(roomName);
+                
+                updateConnStatusUI();
+                enterGameWorld();
+            });
+            peer.on('connection', (newConn) => setupHostConnection(newConn));
+            peer.on('error', (err) => {
+                if (err.type === 'unavailable-id') {
+                    attemptJoin(roomName);
+                } else {
+                    document.getElementById('loading-status').innerText = '接続エラー: ' + err.type;
+                }
+            });
+        }
+
+        function attemptJoin(roomName) {
+            try { peer && peer.destroy(); } catch (e) {}
+            peer = new Peer();
+            peer.on('open', (id) => {
+                myId = id;
+                isHost = false;
+                document.getElementById('loading-status').innerText = 'ステージに参加中...世界データをダウンロードしています';
+                const conn = peer.connect('blockworld-' + roomName, { reliable: true });
+                setupClientConnection(conn);
+            });
+            peer.on('error', (err) => {
+                document.getElementById('loading-status').innerText = '参加エラー: ' + err.type;
+            });
+        }
+
+        function setupHostConnection(newConn) {
+            newConn.on('open', () => {
+                clientConns[newConn.peer] = newConn;
+                // 💾 最初に入ってきた参加者（クライアント）へ、ホストが持つセーブデータを一括送信（ウェブ内ダウンロード）
+                newConn.send({ type: 'world_init', dug: Array.from(dugPositions), built: Object.values(builtBlocks) });
+                updateConnStatusUI();
+            });
+            newConn.on('data', (data) => handleIncomingData(data, newConn.peer));
+            newConn.on('close', () => {
+                delete clientConns[newConn.peer];
+                removeRemotePlayer(newConn.peer);
+                updateConnStatusUI();
+            });
+        }
+
+        function setupClientConnection(conn) {
+            hostConn = conn;
+            conn.on('open', () => {
+                updateConnStatusUI();
+            });
+            conn.on('data', (data) => {
+                if (data.type === 'world_init') {
+                    // 💾 ホストからダウンロードした世界データを適用
+                    applyWorldInit(data);
+                    enterGameWorld();
+                } else {
+                    handleIncomingData(data, 'host');
+                }
+            });
+            conn.on('close', () => {
+                const el = document.getElementById('conn-status-text');
+                el.innerText = "🔴 ホストと切断されました";
+                el.style.color = "#ff5555";
+            });
+        }
+
+        function updateConnStatusUI() {
+            const el = document.getElementById('conn-status-text');
+            if (isHost) {
+                const count = Object.keys(clientConns).length;
+                el.innerText = `👑 ステージ主（接続中: ${count}人）`;
+                el.style.color = "#55ff55";
+            } else {
+                el.innerText = "🟢 参加者として同期中";
+                el.style.color = "#00ffff";
+            }
+        }
+
+        function broadcastData(data) {
+            if (isHost) {
+                for (const id in clientConns) {
+                    if (clientConns[id].open) clientConns[id].send(data);
+                }
+            } else if (hostConn && hostConn.open) {
+                hostConn.send(data);
+            }
+        }
+
+        function relayToOthers(data, excludeId) {
+            for (const id in clientConns) {
+                if (id !== excludeId && clientConns[id].open) clientConns[id].send(data);
+            }
+        }
+
+        function handleIncomingData(data, fromId) {
+            if (data.type === 'move') {
+                updateRemotePlayer(data.id, data.pos, data.rot);
+                if (isHost) relayToOthers(data, fromId);
+            } else if (data.type === 'build') {
+                applyRemoteBuild(data);
+                if (isHost) {
+                    saveWorldToStorage(); // ホスト側で変更を保存
+                    relayToOthers(data, fromId);
+                }
+            } else if (data.type === 'dig') {
+                applyRemoteDig(data);
+                if (isHost) {
+                    saveWorldToStorage(); // ホスト側で変更を保存
+                    relayToOthers(data, fromId);
+                }
+            }
+        }
+
+        function applyWorldInit(data) {
+            dugPositions.clear();
+            builtBlocks = {};
+            data.dug.forEach(k => dugPositions.add(k));
+            data.built.forEach(b => {
+                const key = blockKey(b.pos.x, b.pos.y, b.pos.z);
+                builtBlocks[key] = b;
+            });
+        }
+
+        function applyRemoteBuild(data) {
+            const key = blockKey(data.pos.x, data.pos.y, data.pos.z);
+            if (builtBlocks[key]) return;
+            builtBlocks[key] = { pos: data.pos, scale: data.scale, color: data.color };
+            const cx = Math.floor(data.pos.x / CHUNK_SIZE), cz = Math.floor(data.pos.z / CHUNK_SIZE);
+            const ckey = `${cx},${cz}`;
+            if (loadedChunks[ckey]) {
+                const mesh = makeMeshFromData(data.color, data.pos, data.scale);
+                scene.add(mesh);
+                blocks.push(mesh);
+                loadedChunks[ckey].push(mesh);
+            }
+        }
+
+        function applyRemoteDig(data) {
+            const key = blockKey(data.pos.x, data.pos.y, data.pos.z);
+            if (builtBlocks[key]) {
+                delete builtBlocks[key];
+            } else {
+                dugPositions.add(key);
+            }
+            const target = blocks.find(b =>
+                Math.abs(b.position.x - data.pos.x) < 0.05 &&
+                Math.abs(b.position.y - data.pos.y) < 0.05 &&
+                Math.abs(b.position.z - data.pos.z) < 0.05
+            );
+            if (target) {
+                scene.remove(target);
+                removeFromArray(blocks, target);
+                const cx = Math.floor(data.pos.x / CHUNK_SIZE), cz = Math.floor(data.pos.z / CHUNK_SIZE);
+                const ckey = `${cx},${cz}`;
+                if (loadedChunks[ckey]) removeFromArray(loadedChunks[ckey], target);
+            }
+        }
+
+        function updateRemotePlayer(id, pos, rot) {
+            if (id === myId) return;
+            if (!remotePlayers[id]) {
+                const pGeo = new THREE.BoxGeometry(0.6, 1.8, 0.6);
+                const pMat = new THREE.MeshLambertMaterial({ color: 0xff4444 });
+                const avatar = new THREE.Mesh(pGeo, pMat);
+                scene.add(avatar);
+                remotePlayers[id] = avatar;
+            }
+            remotePlayers[id].position.set(pos.x, pos.y - 0.9, pos.z);
+            remotePlayers[id].rotation.set(0, rot.y, 0);
+        }
+
+        function removeRemotePlayer(id) {
+            if (remotePlayers[id]) {
+                scene.remove(remotePlayers[id]);
+                delete remotePlayers[id];
+            }
+        }
+
+        function enterGameWorld() {
+            if (gameEntered) return;
+            gameEntered = true;
+            document.getElementById('loading-screen').style.display = 'none';
+            document.getElementById('room-info-badge').style.display = 'block';
+            document.getElementById('respawn-btn').style.display = 'block'; // ボタン表示
+            updateChunks(true);
+        }
+
+        // ================= 🧱 ボタン操作による破壊・配置 =================
+        const raycaster = new THREE.Raycaster();
+        const centerPos = new THREE.Vector2(0, 0);
+
+        function executeAction(isBuild) {
+            raycaster.setFromCamera(centerPos, camera);
+            const intersects = raycaster.intersectObjects(blocks);
+            if (intersects.length === 0) return;
+            const hit = intersects[0];
+
+            if (isBuild) {
+                const { mat, scale, yOffset } = buildInfoFor(selectedColorInfo);
+                const newBlock = new THREE.Mesh(geo, mat);
+                newBlock.scale.set(scale.x, scale.y, scale.z);
+                newBlock.position.copy(hit.object.position).add(hit.face.normal);
+                newBlock.position.y += yOffset;
+                newBlock.userData.isTerrain = false;
+
+                scene.add(newBlock);
+                blocks.push(newBlock);
+
+                const chunkX = Math.floor(newBlock.position.x / CHUNK_SIZE);
+                const chunkZ = Math.floor(newBlock.position.z / CHUNK_SIZE);
+                const ckey = `${chunkX},${chunkZ}`;
+                if (loadedChunks[ckey]) loadedChunks[ckey].push(newBlock);
+
+                const posData = { x: newBlock.position.x, y: newBlock.position.y, z: newBlock.position.z };
+                const key = blockKey(posData.x, posData.y, posData.z);
+                builtBlocks[key] = { pos: posData, scale, color: selectedColorInfo };
+
+                broadcastData({ type: 'build', color: selectedColorInfo, pos: posData, scale });
+                saveWorldToStorage(); // 💾 配置データをセーブ
+            } else {
+                const posData = { x: hit.object.position.x, y: hit.object.position.y, z: hit.object.position.z };
+                const key = blockKey(posData.x, posData.y, posData.z);
+
+                if (hit.object.userData.isTerrain) {
+                    dugPositions.add(key);
+                } else {
+                    delete builtBlocks[key];
+                }
+
+                broadcastData({ type: 'dig', pos: posData });
+                saveWorldToStorage(); // 💾 破壊データをセーブ
+
+                scene.remove(hit.object);
+                removeFromArray(blocks, hit.object);
+                const ckey = `${Math.floor(posData.x / CHUNK_SIZE)},${Math.floor(posData.z / CHUNK_SIZE)}`;
+                if (loadedChunks[ckey]) removeFromArray(loadedChunks[ckey], hit.object);
+            }
+        }
+
+        document.getElementById('dig-btn').addEventListener('pointerdown', (e) => { e.stopPropagation(); executeAction(false); });
+        document.getElementById('build-btn').addEventListener('pointerdown', (e) => { e.stopPropagation(); executeAction(true); });
+
+        // ================= 6. ループ =================
+        let lastSendTime = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            let fb = playerMove.forward; let lr = playerMove.vX;
+            if (keyState.w) fb = moveSpeed; if (keyState.s) fb = -moveSpeed;
+            if (keyState.a) lr = -moveSpeed; if (keyState.d) lr = moveSpeed;
+
+            if (gameEntered && (fb !== 0 || lr !== 0)) {
+                camera.translateZ(-fb);
+                camera.translateX(lr);
+                camera.position.y = 2;
+
+                updateChunks();
+            }
+
+            if (gameEntered) {
+                updateFadeAnimations();
+                for (const key in loadedChunks) {
+                    const currentChunkX = Math.floor(camera.position.x / CHUNK_SIZE);
+                    const currentChunkZ = Math.floor(camera.position.z / CHUNK_SIZE);
+                    const [cx, cz] = key.split(',').map(Number);
+                    if (Math.abs(cx - currentChunkX) > RENDER_DISTANCE || Math.abs(cz - currentChunkZ) > RENDER_DISTANCE) {
+                        fadeOutAndRemoveChunk(key);
+                    }
+                }
+            }
+
+            renderer.render(scene, camera);
+
+            const now = performance.now();
+            if (gameEntered && myId && now - lastSendTime > 33) {
+                broadcastData({
+                    type: 'move', id: myId,
+                    pos: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+                    rot: { x: camera.rotation.x, y: camera.rotation.y, z: camera.rotation.z }
+                });
+                lastSendTime = now;
+            }
+        }
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        animate();
+    </script>
+</body>
+</html>
